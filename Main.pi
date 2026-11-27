@@ -1,0 +1,398 @@
+```python
+import 
+``` json
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
+from google import genai
+from google.genai import types
+from pydantic import BaseModel
+
+app = FastAPI(title="Personal JARVIS")
+
+DATA\_FILE = Path("jarvis\_data.json")
+
+def load\_data() -\> dict:
+if not DATA\_FILE.exists():
+return {"notes": \[\], "reminders": \[\]}
+try:
+return json.loads(DATA\_FILE.read\_text(encoding="utf-8"))
+except Exception:
+return {"notes": \[\], "reminders": \[\]}
+
+def save\_data(data: dict) -\> None:
+DATA\_FILE.write\_text(
+json.dumps(data, indent=2, ensure\_ascii=False), encoding="utf-8"
+)
+
+def add\_note(text: str) -\> str:
+"""Save a personal note or idea for the user."""
+data = load\_data()
+note = {
+"id": len(data\["notes"\]) + 1,
+"text": text,
+"created\_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+}
+data\["notes"\].append(note)
+save\_data(data)
+return f"Note saved: {text}"
+
+def list\_notes() -\> str:
+"""List saved notes."""
+data = load\_data()
+if not data\["notes"\]:
+return "No notes saved yet."
+return "\\n".join(
+f"- #{n\['id'\]}: {n\['text'\]} ({n\['created\_at'\]})"
+for n in data\["notes"\]\[-10:\]
+)
+
+def add\_reminder(task: str, time\_text: Optional\[str\] = None) -\> str:
+"""Save a task or reminder for the user."""
+data = load\_data()
+reminder = {
+"id": len(data\["reminders"\]) + 1,
+"task": task,
+"time": time\_text or "Not specified",
+"created\_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+}
+data\["reminders"\].append(reminder)
+save\_data(data)
+return f"Reminder set: {task} (Time: {reminder\['time'\]})"
+
+def list\_reminders() -\> str:
+"""List saved reminders."""
+data = load\_data()
+if not data\["reminders"\]:
+return "No reminders set yet."
+return "\\n".join(
+f"- #{r\['id'\]}: {r\['task'\]} at {r\['time'\]}"
+for r in data\["reminders"\]\[-10:\]
+)
+
+def get\_gemini\_client() -\> genai.Client:
+api\_key = os.environ.get("GEMINI\_API\_KEY")
+if not api\_key:
+raise RuntimeError("GEMINI\_API\_KEY environment variable is missing.")
+return genai.Client(api\_key=api\_key)
+
+class ChatRequest(BaseModel):
+message: str
+
+@app.post("/api/chat")
+def chat\_endpoint(req: ChatRequest):
+try:
+client = get\_gemini\_client()
+response = client.models.generate\_content(
+model="gemini-2.5-flash",
+contents=req.message,
+config=types.GenerateContentConfig(
+system\_instruction=(
+"You are JARVIS, a helpful, sharp, and concise"
+" personal assistant for Shubham. Reply in natural Hinglish"
+" or English matching the user's language. Keep spoken"
+" answers clear and reasonably brief so they sound good when"
+" read aloud on iPhone. Use your tools whenever the user"
+" wants to save/read notes or reminders."
+),
+tools=\[add\_note, list\_notes, add\_reminder, list\_reminders\],
+),
+)
+reply\_text = response.text or "Done."
+data = load\_data()
+return {
+"reply": reply\_text,
+"notes": data\["notes"\]\[-5:\],
+"reminders": data\["reminders"\]\[-5:\],
+}
+except Exception as exc:
+return {
+"reply": f"Error aaya: {exc}",
+"notes": load\_data()\["notes"\]\[-5:\],
+"reminders": load\_data()\["reminders"\]\[-5:\],
+}
+
+@app.get("/api/state")
+def state\_endpoint():
+data = load\_data()
+return {
+"notes": data\["notes"\]\[-5:\],
+"reminders": data\["reminders"\]\[-5:\],
+}
+
+HTML\_PAGE = """\<!DOCTYPE html\>
+\<html lang="en"\>
+\<head\>
+\<meta charset="UTF-8" /\>
+\<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" /\>
+\<meta name="apple-mobile-web-app-capable" content="yes" /\>
+\<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" /\>
+\<title\>JARVIS\</title\>
+\<style\>
+\* { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+body {
+margin: 0;
+background: #090d16;
+color: #f1f5f9;
+min-height: 100vh;
+display: flex;
+flex-direction: column;
+padding: 16px;
+gap: 14px;
+}
+.header {
+display: flex;
+justify-content: space-between;
+align-items: center;
+padding: 8px 4px;
+}
+.brand { font-size: 20px; font-weight: 700; letter-spacing: 1.5px; color: #38bdf8; }
+.status { font-size: 12px; color: #94a3b8; background: #111827; padding: 6px 10px; border-radius: 999px; border: 1px solid #1e293b; }
+.orb-wrap {
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
+padding: 18px 0 8px;
+gap: 12px;
+}
+.mic-btn {
+width: 112px;
+height: 112px;
+border-radius: 50%;
+border: 2px solid #38bdf8;
+background: radial-gradient(circle at 30% 30%, #0284c7, #0f172a 75%);
+color: #fff;
+font-size: 15px;
+font-weight: 600;
+cursor: pointer;
+box-shadow: 0 0 28px rgba(56, 189, 248, 0.25);
+transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.mic-btn:active { transform: scale(0.96); }
+.mic-btn.listening {
+border-color: #f43f5e;
+box-shadow: 0 0 36px rgba(244, 63, 94, 0.55);
+background: radial-gradient(circle at 30% 30%, #e11d48, #1e1b4b 75%);
+}
+.hint { font-size: 13px; color: #94a3b8; text-align: center; }
+.chat-box {
+background: #111827;
+border: 1px solid #1e293b;
+border-radius: 16px;
+padding: 14px;
+min-height: 160px;
+max-height: 260px;
+overflow-y: auto;
+display: flex;
+flex-direction: column;
+gap: 10px;
+}
+.msg { padding: 10px 12px; border-radius: 12px; font-size: 14px; line-height: 1.45; max-width: 88%; white-space: pre-wrap; }
+.msg.user { align-self: flex-end; background: #0284c7; color: #fff; }
+.msg.bot { align-self: flex-start; background: #1e293b; color: #e2e8f0; }
+.input-row { display: flex; gap: 8px; }
+.text-in {
+flex: 1;
+padding: 12px 14px;
+border-radius: 12px;
+border: 1px solid #334155;
+background: #0f172a;
+color: #fff;
+font-size: 15px;
+}
+.send-btn {
+padding: 0 18px;
+border-radius: 12px;
+border: none;
+background: #38bdf8;
+color: #090d16;
+font-weight: 700;
+font-size: 14px;
+cursor: pointer;
+}
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.card {
+background: #111827;
+border: 1px solid #1e293b;
+border-radius: 14px;
+padding: 12px;
+}
+.card h3 { margin: 0 0 8px; font-size: 13px; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.6px; }
+.card ul { margin: 0; padding-left: 16px; font-size: 12px; color: #cbd5e1; display: flex; flex-direction: column; gap: 6px; }
+.toggle-voice { font-size: 12px; color: #94a3b8; background: none; border: none; text-decoration: underline; cursor: pointer; }
+\</style\>
+\</head\>
+\<body\>
+\<div class="header"\>
+\<div class="brand"\>J.A.R.V.I.S\</div\>
+\<div class="status" id="status"\>Ready\</div\>
+\</div\>
+
+\<div class="orb-wrap"\>
+\<button class="mic-btn" id="micBtn"\>Tap to Speak\</button\>
+\<div class="hint" id="hint"\>Mic dabakar bolein — jaise "Remind me to call mom at 6 PM" ya "Note: buy coffee"\</div\>
+\<button class="toggle-voice" id="voiceToggle"\>Voice Reply: ON\</button\>
+\</div\>
+
+\<div class="chat-box" id="chatBox"\>
+\<div class="msg bot"\>Namaste! Main JARVIS hoon. Bol kar ya likh kar bataiye main aaj kya manage karoon?\</div\>
+\</div\>
+
+\<div class="input-row"\>
+\<input class="text-in" id="textInput" type="text" placeholder="Ya yahan type karein..." /\>
+\<button class="send-btn" id="sendBtn"\>Send\</button\>
+\</div\>
+
+\<div class="cards"\>
+\<div class="card"\>
+\<h3\>Reminders\</h3\>
+\<ul id="remindersList"\>\<li\>None yet\</li\>\</ul\>
+\</div\>
+\<div class="card"\>
+\<h3\>Notes\</h3\>
+\<ul id="notesList"\>\<li\>None yet\</li\>\</ul\>
+\</div\>
+\</div\>
+
+\<script\>
+const statusEl = document.getElementById("status");
+const micBtn = document.getElementById("micBtn");
+const hintEl = document.getElementById("hint");
+const chatBox = document.getElementById("chatBox");
+const textInput = document.getElementById("textInput");
+const sendBtn = document.getElementById("sendBtn");
+const remindersList = document.getElementById("remindersList");
+const notesList = document.getElementById("notesList");
+const voiceToggle = document.getElementById("voiceToggle");
+
+    let speakEnabled = true;
+    
+    voiceToggle.addEventListener("click", () =&gt; {
+      speakEnabled = !speakEnabled;
+      voiceToggle.textContent = speakEnabled ? "Voice Reply: ON" : "Voice Reply: OFF";
+    });
+    
+    function addMessage(text, sender) {
+      const div = document.createElement("div");
+      div.className = `msg ${sender}`;
+      div.textContent = text;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+    
+    function speakText(text) {
+      if (!speakEnabled || !("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 1.03;
+      window.speechSynthesis.speak(utter);
+    }
+    
+    function renderLists(notes = [], reminders = []) {
+      remindersList.innerHTML = reminders.length
+        ? reminders.map(r =&gt; `&lt;li&gt;&lt;strong&gt;${r.task}&lt;/strong&gt;&lt;br/&gt;&lt;span&gt;${r.time}&lt;/span&gt;&lt;/li&gt;`).join("")
+        : "&lt;li&gt;None yet&lt;/li&gt;";
+      notesList.innerHTML = notes.length
+        ? notes.map(n =&gt; `&lt;li&gt;${n.text}&lt;/li&gt;`).join("")
+        : "&lt;li&gt;None yet&lt;/li&gt;";
+    }
+    
+    async function sendMessage(msg) {
+      const clean = (msg || "").trim();
+      if (!clean) return;
+      addMessage(clean, "user");
+      textInput.value = "";
+      statusEl.textContent = "Thinking...";
+    
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: clean })
+        });
+        const data = await res.json();
+        addMessage(data.reply, "bot");
+        renderLists(data.notes, data.reminders);
+        speakText(data.reply);
+        statusEl.textContent = "Ready";
+      } catch (err) {
+        addMessage("Connection error. Server check karein.", "bot");
+        statusEl.textContent = "Error";
+      }
+    }
+    
+    sendBtn.addEventListener("click", () =&gt; sendMessage(textInput.value));
+    textInput.addEventListener("keydown", (e) =&gt; {
+      if (e.key === "Enter") sendMessage(textInput.value);
+    });
+    
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    let isListening = false;
+    
+    if (SpeechRecognition) {
+      recognition = new SpeechRecognition();
+      recognition.lang = "en-IN";
+      recognition.interimResults = false;
+    
+      recognition.onstart = () =&gt; {
+        isListening = true;
+        micBtn.classList.add("listening");
+        micBtn.textContent = "Listening...";
+        statusEl.textContent = "Listening";
+      };
+    
+      recognition.onresult = (event) =&gt; {
+        const transcript = event.results[0][0].transcript;
+        hintEl.textContent = `Sunaa gaya: "${transcript}"`;
+        sendMessage(transcript);
+      };
+    
+      recognition.onerror = (event) =&gt; {
+        hintEl.textContent = `Mic error: ${event.error}. Type karke bhi bhej sakte hain.`;
+      };
+    
+      recognition.onend = () =&gt; {
+        isListening = false;
+        micBtn.classList.remove("listening");
+        micBtn.textContent = "Tap to Speak";
+        if (statusEl.textContent === "Listening") statusEl.textContent = "Ready";
+      };
+    
+      micBtn.addEventListener("click", () =&gt; {
+        if (isListening) {
+          recognition.stop();
+        } else {
+          recognition.start();
+        }
+      });
+    } else {
+      micBtn.textContent = "Mic Unsupported";
+      hintEl.textContent = "Is browser mein voice input supported nahi hai—text box use karein.";
+    }
+    
+    async function loadInitialState() {
+      try {
+        const res = await fetch("/api/state");
+        const data = await res.json();
+        renderLists(data.notes, data.reminders);
+      } catch (_) {}
+    }
+    loadInitialState();
+
+\</script\>
+\</body\>
+\</html\>
+"""
+
+@app.get("/", response\_class=HTMLResponse)
+def home():
+return HTML\_PAGE
+
+```
+```
