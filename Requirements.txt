@@ -1,0 +1,4 @@
+fastpi
+google gemeni
+python_.net
+uvicorn
